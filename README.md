@@ -4,7 +4,7 @@
 
 
 
-![Alt text](Output/example.png)
+![Alt text](Assets/example.png)
 
 ## Chạy
 
@@ -19,6 +19,8 @@ python app.py
 - **Create:** nhập nội dung, xem trước mã QR, đặt tên rồi bấm `save`. Ảnh được lưu vào `Output/<tên>.png`.
 - **Saved:** chọn một mã trong danh sách để xem lại.
 - **Enlarge:** mở mã QR toàn màn hình (`Esc` hoặc bấm chuột để đóng).
+
+![Alt text](Assets/showcase.png)
 
 ## Giới hạn
 
