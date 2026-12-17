@@ -211,7 +211,7 @@ class CreateTab(ttk.Frame):
         self.name_box = PlaceholderEntry(bottom, "Set a name", relief="solid", bd=1)
         self.name_box.pack(side="left", fill="x", expand=True, ipady=4)
         self.name_box.bind("<Return>", lambda _e: self._save())
-        tk.Button(bottom, text="save", command=self._save).pack(side="left", padx=(6, 0))
+        tk.Button(bottom, text="Save", command=self._save).pack(side="left", padx=(6, 0))
 
     def _message(self):
         return self.message_box.get("1.0", "end-1c")
@@ -293,7 +293,7 @@ class SavedTab(ttk.Frame):
 
         tk.Button(self, text="Enlarge", command=self._enlarge).pack(fill="x", pady=(8, 0))
 
-        self.viewer = ImagePane(self, "(select a QR code)", on_click=self._enlarge)
+        self.viewer = ImagePane(self, "( Select a file )", on_click=self._enlarge)
         self.viewer.pack(fill="both", expand=True, pady=(10, 0))
 
     def refresh(self):
@@ -349,7 +349,8 @@ class SavedTab(ttk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("QR code generator")
+        self.title("MySQR")
+        self.iconphoto(True, tk.PhotoImage(file="Assets/icon.png"))
         self.geometry(WINDOW_SIZE)
         self.resizable(False, False)
 
