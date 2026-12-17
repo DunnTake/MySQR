@@ -1,6 +1,9 @@
 # MySQR
 
 Ứng dụng tạo mã QR bằng Python và Tkinter, dùng thư viện chuẩn.
+
+
+
 ![Alt text](Output/example.png)
 
 ## Chạy
