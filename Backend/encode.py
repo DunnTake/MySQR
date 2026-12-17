@@ -1,10 +1,10 @@
-# """
-# THIS FILE CONTAINS THE FUNCTIONALITY
-# OF QR CODE ENCODING
+"""
+THIS FILE CONTAINS THE FUNCTIONALITY
+OF QR CODE ENCODING
 
-# INPUT: MESSAGE STRING
-# OUTPUT: QRCODE BITS
-# """
+INPUT: MESSAGE STRING
+OUTPUT: QRCODE BITS
+"""
 
 import values
 alpha_to_int = values.alpha_to_int  # a^e -> integer
@@ -21,15 +21,12 @@ def get_generator(num_ecc_codewords):
     if num_ecc_codewords >= 255:
         raise ValueError("Number of ECC codewords must be less than 255")
 
-    alpha_to_int = values.alpha_to_int  # a^e -> integer
-    int_to_alpha = values.int_to_alpha  # integer -> e
-
     # Coefficients as alpha exponents, lowest degree first. Starts as the polynomial "1" (a^0).
     poly = [0]
 
     for root_exp in range(num_ecc_codewords):
         # Multiply poly by (x + a^root_exp), working in integer form.
-        times_x = [-1] + [e for e in poly]
+        times_x = [-1] + poly
         times_const = [(e + root_exp) % 255 for e in poly] + [-1]
 
         # Addition in GF(256) is XOR.
@@ -50,8 +47,6 @@ def divide(dividend, divisor):
 
     Returns the remainder (the ECC codewords) as a list of 8-bit binary strings.
     """
-    alpha_to_int = values.alpha_to_int  # a^e -> integer
-    int_to_alpha = values.int_to_alpha  # integer -> e (0 maps to -1)
 
     num_data = len(dividend)
     num_ecc = len(divisor) - 1
@@ -83,8 +78,8 @@ def encode(message):
     padded to the exact number of data codewords for the smallest version
     that fits the message.
     """
-    MODE_BYTE = "0100"
-    PAD_BYTES = ("11101100", "00010001")  # 0xEC, 0x11, alternating
+    mode_bytes = "0100"
+    pad_bytes = ("11101100", "00010001")  # 0xEC, 0x11, alternating
     capacity = values.version_capacity    # max characters per version (index 0 unused)
     codewords = values.version_codewords  # data codewords per version (index 0 unused)
 
@@ -103,7 +98,7 @@ def encode(message):
     count_field = format(length, f"0{count_bits}b")
 
     message_bits = "".join(format(byte, "08b") for byte in message.encode("utf-8"))
-    data = MODE_BYTE + count_field + message_bits
+    data = mode_bytes + count_field + message_bits
 
     capacity_bits = codewords[version] * 8
 
@@ -116,7 +111,7 @@ def encode(message):
     # Fill the remaining space with alternating pad bytes.
     num_pad_bytes = (capacity_bits - len(data)) // 8
     for i in range(num_pad_bytes):
-        data += PAD_BYTES[i % 2]
+        data += pad_bytes[i % 2]
 
     return data
 
