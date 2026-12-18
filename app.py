@@ -2,11 +2,12 @@
 QR code generator - Tk frontend.
 
 Window is 420 x 640 with two tabs:
-    create: message box, live preview, name box + save button
+    create: message box, live preview (cached), name box + save button
     saved:  list of saved QR codes with a preview of the selected one
 """
 
 import base64
+import json
 import os
 import sys
 import tkinter as tk
@@ -23,30 +24,34 @@ import encode  # noqa: E402
 import values  # noqa: E402
 
 WINDOW_SIZE = "420x640"
+ASSETS_DIR = os.path.join(BASE_DIR, "Assets")
 OUTPUT_DIR = os.path.join(BASE_DIR, "Output")
-PREVIEW_DELAY_MS = 400  # wait for typing to pause before re-rendering
-SAVE_FIT = 800          # saved images are about this many pixels wide...
-SAVE_MIN_SCALE = 4      # ...but never less than this many pixels per module
+MANIFEST_PATH = os.path.join(OUTPUT_DIR, "manifest.json")
+PREVIEW_DELAY_MS = 400
+SAVE_FIT = 800
+SAVE_MIN_SCALE = 4
 INVALID_NAME_CHARS = '<>:"\\/?*|'
 MAX_NAME_LENGTH = 250
 PLACEHOLDER_COLOR = "grey50"
 IMAGE_BG = "white"
-FULLSCREEN_MARGIN = 40  # pixels left free around an enlarged code
+FULLSCREEN_MARGIN = 40
 
 
 # ---------------------------------------------------------------- backend glue
 
-def make_qr_png(message, fit, min_scale=1, embed_message=False):
-    """
-    Encode `message` and draw it as PNG bytes that fit inside fit x fit pixels.
-
-    With `embed_message`, the text is stored in the PNG so the saved tab can redraw it.
-    """
+def build_qr_data(message):
+    """Validate ASCII input and return (version, bits) for `message`."""
     if not message.isascii():
         raise ValueError("Only ASCII characters are supported.")
     bits = encode.generate_qr_bits(message)
-    version = values.version_codewords.index(len(encode.encode(message)) // 8)
-    return drawqr.render_png(version, bits, fit, min_scale, message if embed_message else None)
+    codeword_count = len(encode.encode(message)) // 8
+    version = values.version_codewords.index(codeword_count)
+    return version, bits
+
+
+def render_qr_png(version, bits, fit, min_scale=1):
+    """Render PNG bytes from an already-computed (version, bits) pair."""
+    return drawqr.render_png(version, bits, fit, min_scale)
 
 
 def photo_from_png(png_bytes):
@@ -55,6 +60,29 @@ def photo_from_png(png_bytes):
 
 def png_path(name):
     return os.path.join(OUTPUT_DIR, f"{name}.png")
+
+
+def load_manifest():
+    """Return {name: message} from Output/manifest.json, or {} if absent/corrupt."""
+    if not os.path.isfile(MANIFEST_PATH):
+        return {}
+    try:
+        with open(MANIFEST_PATH, "r", encoding="utf-8") as file:
+            data = json.load(file)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_manifest_entry(name, message):
+    """Record `name -> message` in Output/manifest.json."""
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    manifest = load_manifest()
+    manifest[name] = message
+    temp_path = MANIFEST_PATH + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as file:
+        json.dump(manifest, file, ensure_ascii=False, indent=2)
+    os.replace(temp_path, MANIFEST_PATH)
 
 
 def validate_name(name):
@@ -87,12 +115,12 @@ def fit_photo(photo, box):
     """Scale an existing image by a whole factor so it fits inside box x box."""
     largest = max(photo.width(), photo.height())
     if largest > box:
-        return photo.subsample(-(-largest // box))  # ceiling division
+        return photo.subsample(-(-largest // box))
     return photo.zoom(max(1, box // largest))
 
 
 def show_fullscreen(parent, photo):
-    """Show `photo` centered on a white full-screen window. Esc, a click or any key closes it."""
+    """Show `photo` centered on a white full-screen window. Esc, click, or any key closes."""
     window = tk.Toplevel(parent, bg=IMAGE_BG)
     window.title("QR code")
     width, height = window.winfo_screenwidth(), window.winfo_screenheight()
@@ -100,7 +128,7 @@ def show_fullscreen(parent, photo):
     window.attributes("-fullscreen", True)
 
     label = tk.Label(window, image=photo, bg=IMAGE_BG)
-    label.image = photo  # Tk drops images that nothing references
+    label.image = photo
     label.pack(expand=True)
 
     for sequence in ("<Escape>", "<Button-1>", "<Key>"):
@@ -140,17 +168,13 @@ class PlaceholderEntry(tk.Entry):
 
 
 class ImagePane(tk.Frame):
-    """
-    Bordered white box that shows one image, or a line of text when there isn't one.
-
-    If `on_click` is given, clicking a shown image calls it.
-    """
+    """Bordered white box that shows one image, or placeholder/error text."""
 
     def __init__(self, master, placeholder, on_click=None):
         super().__init__(master, relief="solid", bd=1, bg=IMAGE_BG)
         self._placeholder = placeholder
         self._on_click = on_click
-        self._photo = None  # Tk drops images that nothing references
+        self._photo = None
         self.pack_propagate(False)
         self.label = tk.Label(self, bg=IMAGE_BG, wraplength=260)
         self.label.pack(expand=True)
@@ -191,7 +215,8 @@ class CreateTab(ttk.Frame):
         super().__init__(master, padding=10)
         self._on_saved = on_saved
         self._preview_job = None
-        self._previewed = ""  # message the preview currently shows
+        self._previewed = ""
+        self._cache = None  # (message, version, bits)
 
         header = tk.Frame(self)
         header.pack(fill="x")
@@ -216,6 +241,14 @@ class CreateTab(ttk.Frame):
     def _message(self):
         return self.message_box.get("1.0", "end-1c")
 
+    def _get_encoded(self, message):
+        """Return cached (version, bits) for `message`, encoding only on a miss."""
+        if self._cache is not None and self._cache[0] == message:
+            return self._cache[1], self._cache[2]
+        version, bits = build_qr_data(message)
+        self._cache = (message, version, bits)
+        return version, bits
+
     def _schedule_preview(self, _event=None):
         if self._preview_job is not None:
             self.after_cancel(self._preview_job)
@@ -224,17 +257,20 @@ class CreateTab(ttk.Frame):
     def _update_preview(self):
         self._preview_job = None
         message = self._message()
-        if message == self._previewed:  # e.g. an arrow key was pressed
+        if message == self._previewed:
             return
         self._previewed = message
 
         if not message:
+            self._cache = None
             self.preview.clear()
             return
         try:
-            png = make_qr_png(message, self.preview.fit_size())
+            version, bits = self._get_encoded(message)
+            png = render_qr_png(version, bits, self.preview.fit_size())
             self.preview.show_photo(photo_from_png(png))
         except ValueError as error:
+            self._cache = None
             self.preview.show_text(str(error))
 
     def _enlarge(self):
@@ -242,7 +278,8 @@ class CreateTab(ttk.Frame):
         if not message:
             return
         try:
-            png = make_qr_png(message, screen_fit(self))
+            version, bits = self._get_encoded(message)
+            png = render_qr_png(version, bits, screen_fit(self))
         except ValueError as error:
             messagebox.showerror("Cannot enlarge", str(error))
             return
@@ -261,10 +298,12 @@ class CreateTab(ttk.Frame):
             return
 
         try:
-            png = make_qr_png(message, SAVE_FIT, SAVE_MIN_SCALE, embed_message=True)
+            version, bits = self._get_encoded(message)
+            png = render_qr_png(version, bits, SAVE_FIT, SAVE_MIN_SCALE)
             os.makedirs(OUTPUT_DIR, exist_ok=True)
             with open(png_path(name), "xb") as file:
                 file.write(png)
+            save_manifest_entry(name, message)
         except (ValueError, OSError) as error:
             messagebox.showerror("Cannot save", str(error))
             return
@@ -278,6 +317,7 @@ class CreateTab(ttk.Frame):
 class SavedTab(ttk.Frame):
     def __init__(self, master):
         super().__init__(master, padding=10)
+        self._manifest = {}
 
         list_frame = tk.Frame(self)
         list_frame.pack(fill="x")
@@ -297,6 +337,7 @@ class SavedTab(ttk.Frame):
         self.viewer.pack(fill="both", expand=True, pady=(10, 0))
 
     def refresh(self):
+        self._manifest = load_manifest()
         self.listbox.delete(0, tk.END)
         if os.path.isdir(OUTPUT_DIR):
             for filename in sorted(os.listdir(OUTPUT_DIR)):
@@ -307,20 +348,22 @@ class SavedTab(ttk.Frame):
 
     def _load_selected(self, fit):
         """
-        Return the selected code as a PhotoImage fitted to `fit` pixels, or None if it can't be opened.
+        Return the selected code as a PhotoImage fitted to `fit` pixels.
 
-        Codes saved by this app remember their message, so they are redrawn crisply at the
-        exact size. Other PNGs are scaled by a whole factor instead.
+        Entries recorded in Output/manifest.json are redrawn crisply from their
+        message; external/unindexed PNGs fall back to integer scaling.
         """
         selection = self.listbox.curselection()
         if not selection:
             return None
+        name = self.listbox.get(selection[0])
         try:
-            with open(png_path(self.listbox.get(selection[0])), "rb") as file:
+            message = self._manifest.get(name)
+            if isinstance(message, str) and message:
+                version, bits = build_qr_data(message)
+                return photo_from_png(render_qr_png(version, bits, fit))
+            with open(png_path(name), "rb") as file:
                 data = file.read()
-            message = drawqr.read_message(data)
-            if message:
-                return photo_from_png(make_qr_png(message, fit))
             return fit_photo(photo_from_png(data), fit)
         except (OSError, ValueError, tk.TclError):
             return None
@@ -350,7 +393,12 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("MySQR")
-        self.iconphoto(True, tk.PhotoImage(file="Assets/icon.png"))
+        icon_path = os.path.join(ASSETS_DIR, "icon.png")
+        if os.path.isfile(icon_path):
+            try:
+                self.iconphoto(True, tk.PhotoImage(file=icon_path))
+            except tk.TclError:
+                pass
         self.geometry(WINDOW_SIZE)
         self.resizable(False, False)
 
