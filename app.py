@@ -26,7 +26,6 @@ import values  # noqa: E402
 WINDOW_SIZE = "420x640"
 ASSETS_DIR = os.path.join(BASE_DIR, "Assets")
 OUTPUT_DIR = os.path.join(BASE_DIR, "Output")
-MANIFEST_PATH = os.path.join(OUTPUT_DIR, "manifest.json")
 PREVIEW_DELAY_MS = 400
 SAVE_FIT = 800
 SAVE_MIN_SCALE = 4
@@ -60,30 +59,6 @@ def photo_from_png(png_bytes):
 
 def png_path(name):
     return os.path.join(OUTPUT_DIR, f"{name}.png")
-
-
-def load_manifest():
-    """Return {name: message} from Output/manifest.json, or {} if absent/corrupt."""
-    if not os.path.isfile(MANIFEST_PATH):
-        return {}
-    try:
-        with open(MANIFEST_PATH, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def save_manifest_entry(name, message):
-    """Record `name -> message` in Output/manifest.json."""
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    manifest = load_manifest()
-    manifest[name] = message
-    temp_path = MANIFEST_PATH + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as file:
-        json.dump(manifest, file, ensure_ascii=False, indent=2)
-    os.replace(temp_path, MANIFEST_PATH)
-
 
 def validate_name(name):
     """Return an error string, or None if the name is usable."""
@@ -303,7 +278,6 @@ class CreateTab(ttk.Frame):
             os.makedirs(OUTPUT_DIR, exist_ok=True)
             with open(png_path(name), "xb") as file:
                 file.write(png)
-            save_manifest_entry(name, message)
         except (ValueError, OSError) as error:
             messagebox.showerror("Cannot save", str(error))
             return
@@ -317,7 +291,6 @@ class CreateTab(ttk.Frame):
 class SavedTab(ttk.Frame):
     def __init__(self, master):
         super().__init__(master, padding=10)
-        self._manifest = {}
 
         list_frame = tk.Frame(self)
         list_frame.pack(fill="x")
@@ -337,7 +310,6 @@ class SavedTab(ttk.Frame):
         self.viewer.pack(fill="both", expand=True, pady=(10, 0))
 
     def refresh(self):
-        self._manifest = load_manifest()
         self.listbox.delete(0, tk.END)
         if os.path.isdir(OUTPUT_DIR):
             for filename in sorted(os.listdir(OUTPUT_DIR)):
@@ -347,21 +319,11 @@ class SavedTab(ttk.Frame):
         self.viewer.clear()
 
     def _load_selected(self, fit):
-        """
-        Return the selected code as a PhotoImage fitted to `fit` pixels.
-
-        Entries recorded in Output/manifest.json are redrawn crisply from their
-        message; external/unindexed PNGs fall back to integer scaling.
-        """
         selection = self.listbox.curselection()
         if not selection:
             return None
         name = self.listbox.get(selection[0])
         try:
-            message = self._manifest.get(name)
-            if isinstance(message, str) and message:
-                version, bits = build_qr_data(message)
-                return photo_from_png(render_qr_png(version, bits, fit))
             with open(png_path(name), "rb") as file:
                 data = file.read()
             return fit_photo(photo_from_png(data), fit)
